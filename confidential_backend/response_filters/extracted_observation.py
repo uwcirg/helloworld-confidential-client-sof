@@ -75,7 +75,10 @@ class ExtractedObservationFilter:
         return result
 
     def _already_extracted(self, obs_id: str) -> bool:
-        return obs_id in self._fetch_extracted_ids([obs_id])
+        already_extracted = obs_id in self._fetch_extracted_ids([obs_id])
+        if already_extracted:
+            current_app.logger.debug(f"UPSTREAM Observation.id {obs_id} already extracted; filter out")
+        return already_extracted
 
     def _fetch_extracted_ids(self, obs_ids: list) -> set:
         """Query app FHIR for Observations whose identifier.value matches any of obs_ids.
