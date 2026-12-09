@@ -56,4 +56,7 @@ LOG_LEVEL = os.environ.get('LOG_LEVEL', 'DEBUG').upper()
 
 LAUNCH_DEST = os.getenv("LAUNCH_DEST")
 
+# UPSTREAM is synonymous with the `iss`, but available at container startup
+UPSTREAM_FHIR_URL = os.getenv("UPSTREAM_FHIR_URL")
+
 VERSION_STRING = os.getenv("VERSION_STRING")
