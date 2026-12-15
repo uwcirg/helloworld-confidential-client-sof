@@ -15,6 +15,11 @@ class ResponseFilter(ABC):
         pass
 
     @abstractmethod
-    def filter(self, response_json: dict) -> dict:
-        """Given a FHIR response (resource or Bundle), return filtered version."""
+    def filter(self, response_json: dict, launch_fhir_url: str) -> dict:
+        """Given a FHIR response (resource or Bundle), return filtered version.
+
+        :param response_json: FHIR resource or Bundle from the launch FHIR server
+        :param launch_fhir_url: the launch FHIR base URL, i.e. the SMART on FHIR
+            `iss` received at /auth/launch and held in the session
+        """
         pass

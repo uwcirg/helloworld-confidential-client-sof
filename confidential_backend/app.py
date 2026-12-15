@@ -115,9 +115,9 @@ def configure_secondary_sources(app):
 def configure_response_filters(app):
     from confidential_backend.response_filters.extracted_observation import ExtractedObservationFilter
     app_fhir_url = app.config.get("APP_FHIR_URL")
-    identifier_system = app.config.get("UPSTREAM_FHIR_URL")  # mirrors fishmouth convention
-    if app_fhir_url and identifier_system:
-        response_filters.append(
-            ExtractedObservationFilter(app_fhir_url=app_fhir_url, identifier_system=identifier_system)
-        )
+    if not app_fhir_url:
+        return
+    # avoid pushing duplicates as factory calls for app and celery stack
+    if not any(isinstance(f, ExtractedObservationFilter) for f in response_filters):
+        response_filters.append(ExtractedObservationFilter(app_fhir_url=app_fhir_url))
 

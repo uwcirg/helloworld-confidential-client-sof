@@ -174,9 +174,9 @@ def route_fhir(relative_path, session_id):
 
     # Apply any registered response filters
     response_json = upstream_response.json()
+    resource_type = relative_path.split("?")[0].split("/")[0] or "Unknown"
     for f in response_filters:
-        resource_type = relative_path.split("?")[0].split("/")[0] or "Unknown"
         if f.applies_to(resource_type):
-            response_json = f.filter(response_json)
+            response_json = f.filter(response_json, launch_fhir_url=iss)
 
     return response_json, upstream_response.status_code

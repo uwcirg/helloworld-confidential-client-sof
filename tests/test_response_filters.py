@@ -5,15 +5,12 @@ from unittest.mock import patch, MagicMock
 from confidential_backend.response_filters.extracted_observation import ExtractedObservationFilter
 
 APP_FHIR_URL = "http://app-fhir:8080"
-IDENTIFIER_SYSTEM = "http://launch-fhir.example.org/fhir"
+ISS = "http://launch-fhir.example.org/fhir"
 
 
 @pytest.fixture
 def observation_filter():
-    return ExtractedObservationFilter(
-        app_fhir_url=APP_FHIR_URL,
-        identifier_system=IDENTIFIER_SYSTEM,
-    )
+    return ExtractedObservationFilter(app_fhir_url=APP_FHIR_URL)
 
 
 def _make_observation(obs_id):
@@ -45,7 +42,7 @@ def _make_app_fhir_bundle(extracted_obs_ids):
                 "resourceType": "Observation",
                 "id": f"app-{obs_id}",
                 "identifier": [
-                    {"system": IDENTIFIER_SYSTEM, "value": obs_id}
+                    {"system": ISS, "value": obs_id}
                 ],
             }
         })
@@ -76,7 +73,7 @@ def test_single_observation_not_extracted_passes_through(mock_get, app, observat
 
     obs = _make_observation("obs-1")
     with app.app_context():
-        result = observation_filter.filter(obs)
+        result = observation_filter.filter(obs, launch_fhir_url=ISS)
 
     assert result["resourceType"] == "Observation"
     assert result["id"] == "obs-1"
@@ -89,7 +86,7 @@ def test_single_observation_already_extracted_returns_empty_bundle(mock_get, app
 
     obs = _make_observation("obs-1")
     with app.app_context():
-        result = observation_filter.filter(obs)
+        result = observation_filter.filter(obs, launch_fhir_url=ISS)
 
     assert result["resourceType"] == "Bundle"
     assert result["total"] == 0
@@ -109,7 +106,7 @@ def test_bundle_filters_extracted_observations(mock_get, app, observation_filter
         _make_observation("obs-3"),
     ])
     with app.app_context():
-        result = observation_filter.filter(bundle)
+        result = observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     assert result["total"] == 1
     assert len(result["entry"]) == 1
@@ -126,7 +123,7 @@ def test_bundle_all_extracted_returns_empty(mock_get, app, observation_filter):
         _make_observation("obs-2"),
     ])
     with app.app_context():
-        result = observation_filter.filter(bundle)
+        result = observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     assert result["total"] == 0
     assert result["entry"] == []
@@ -142,7 +139,7 @@ def test_bundle_none_extracted_passes_through_unchanged(mock_get, app, observati
         _make_observation("obs-2"),
     ])
     with app.app_context():
-        result = observation_filter.filter(bundle)
+        result = observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     assert result["total"] == 2
     assert len(result["entry"]) == 2
@@ -155,7 +152,7 @@ def test_empty_bundle_passes_through(mock_get, app, observation_filter):
 
     bundle = _make_bundle([])
     with app.app_context():
-        result = observation_filter.filter(bundle)
+        result = observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     # no app FHIR call needed for empty bundle
     mock_get.assert_not_called()
@@ -174,14 +171,14 @@ def test_batch_query_uses_correct_identifier_params(mock_get, app, observation_f
         _make_observation("obs-B"),
     ])
     with app.app_context():
-        observation_filter.filter(bundle)
+        observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     mock_get.assert_called_once()
     call_kwargs = mock_get.call_args
     assert call_kwargs[0][0] == f"{APP_FHIR_URL}/Observation"
     identifier_param = call_kwargs[1]["params"]["identifier"]
-    assert f"{IDENTIFIER_SYSTEM}|obs-A" in identifier_param
-    assert f"{IDENTIFIER_SYSTEM}|obs-B" in identifier_param
+    assert f"{ISS}|obs-A" in identifier_param
+    assert f"{ISS}|obs-B" in identifier_param
 
 
 # --- fail-open behavior ---
@@ -197,7 +194,7 @@ def test_app_fhir_failure_fails_open(mock_get, app, observation_filter):
         _make_observation("obs-2"),
     ])
     with app.app_context():
-        result = observation_filter.filter(bundle)
+        result = observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     # unfiltered results come through
     assert result["total"] == 2
@@ -215,8 +212,49 @@ def test_non_observation_entries_in_bundle_preserved(mock_get, app, observation_
     bundle["total"] = 2
 
     with app.app_context():
-        result = observation_filter.filter(bundle)
+        result = observation_filter.filter(bundle, launch_fhir_url=ISS)
 
     # obs-1 filtered, Patient preserved
     assert result["total"] == 1
     assert result["entry"][0]["resource"]["resourceType"] == "Patient"
+
+
+# --- identifier system comes from launch `iss` ---
+
+@patch("confidential_backend.response_filters.extracted_observation.requests.get")
+def test_identifier_system_follows_iss(mock_get, app, observation_filter):
+    """A different launch iss is used as the identifier system, with no config change."""
+    other_iss = "https://other-ehr.example.org/api/FHIR/R4"
+    mock_get.return_value.json.return_value = _make_app_fhir_bundle([])
+    mock_get.return_value.raise_for_status = MagicMock()
+
+    with app.app_context():
+        observation_filter.filter(
+            _make_bundle([_make_observation("obs-A")]), launch_fhir_url=other_iss)
+
+    identifier_param = mock_get.call_args[1]["params"]["identifier"]
+    assert identifier_param == f"{other_iss}|obs-A"
+
+
+@patch("confidential_backend.response_filters.extracted_observation.requests.get")
+def test_identifier_with_different_system_not_filtered(mock_get, app, observation_filter):
+    """App observations stamped by a different upstream system don't match this launch."""
+    mock_get.return_value.json.return_value = _make_app_fhir_bundle(["obs-1"])
+    mock_get.return_value.raise_for_status = MagicMock()
+
+    with app.app_context():
+        result = observation_filter.filter(
+            _make_bundle([_make_observation("obs-1")]),
+            launch_fhir_url="https://other-ehr.example.org/fhir")
+
+    assert result["total"] == 1
+
+
+@patch("confidential_backend.response_filters.extracted_observation.requests.get")
+def test_missing_iss_skips_filter(mock_get, app, observation_filter):
+    bundle = _make_bundle([_make_observation("obs-1")])
+    with app.app_context():
+        result = observation_filter.filter(bundle, launch_fhir_url=None)
+
+    mock_get.assert_not_called()
+    assert result["total"] == 1
